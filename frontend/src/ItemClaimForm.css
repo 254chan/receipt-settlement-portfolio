@@ -1,0 +1,46 @@
+/* 商品名と金額を並べ、選択肢はそれぞれ行全体を使ってスマホでも押しやすくする。 */
+.item-claim__list {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.item-claim__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(5rem, 8rem);
+  align-items: end;
+  gap: 0.625rem;
+  padding: 0.625rem;
+  border: 1px solid #383838;
+  border-radius: 5px;
+  background: #191919;
+}
+
+.item-claim__row[data-empty='true'] {
+  border-style: dashed;
+  background: #131313;
+}
+
+.item-claim__row .claim-option-group { grid-column: 1 / -1; }
+
+/* 商品名と金額の入力文字を16px以上に保ち、iPhoneのフォーカス時の自動拡大を防ぐ。 */
+.item-claim__row .field > input { font-size: max(16px, 1em); }
+
+.item-claim__remove {
+  grid-column: 1 / -1;
+  justify-self: end;
+  background: transparent;
+  color: var(--muted);
+}
+
+.item-claim__add {
+  margin-top: 0.625rem;
+}
+
+@media (max-width: 430px) {
+  .item-claim__row { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 0.54fr); }
+}
+
+.item-claim__tax-note {
+  margin-inline-start: 0.5rem;
+  color: #ff0008;
+}

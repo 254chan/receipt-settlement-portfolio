@@ -1,0 +1,107 @@
+name: Deploy to Lightsail
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lightsail-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.13.1'
+
+      - name: Build React
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Transfer, restart, and check the API
+        shell: bash
+        env:
+          LIGHTSAIL_HOST: ${{ secrets.LIGHTSAIL_HOST }}
+          LIGHTSAIL_SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          LIGHTSAIL_KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${LIGHTSAIL_HOST:?LIGHTSAIL_HOST が未設定です}"
+          : "${LIGHTSAIL_SSH_KEY:?LIGHTSAIL_SSH_KEY が未設定です}"
+          : "${LIGHTSAIL_KNOWN_HOSTS:?LIGHTSAIL_KNOWN_HOSTS が未設定です}"
+
+          umask 077
+          work_dir=$(mktemp -d)
+          trap 'rm -rf -- "$work_dir"' EXIT
+          printf '%s\n' "$LIGHTSAIL_SSH_KEY" > "$work_dir/deploy_key"
+          printf '%s\n' "$LIGHTSAIL_KNOWN_HOSTS" > "$work_dir/known_hosts"
+
+          ssh_options=(
+            -i "$work_dir/deploy_key"
+            -o IdentitiesOnly=yes
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+            -o StrictHostKeyChecking=yes
+            -o HostKeyAlgorithms=ssh-ed25519
+            -o UserKnownHostsFile="$work_dir/known_hosts"
+          )
+
+          archive_name="release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar.gz"
+          tar -czf "$work_dir/$archive_name" \
+            frontend/dist backend/src backend/package.json backend/package-lock.json shared
+
+          target="deploy@$LIGHTSAIL_HOST"
+          scp "${ssh_options[@]}" "$work_dir/$archive_name" \
+            "$target:/srv/receipt-settlement/releases/$archive_name"
+
+          ssh "${ssh_options[@]}" "$target" "bash -s -- $archive_name" <<'REMOTE'
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          app_dir=/srv/receipt-settlement
+          archive="$app_dir/releases/$1"
+          trap 'rm -f -- "$archive"' EXIT
+
+          # 依存関係のインストールが終わるまで、稼働中のリリースを切り替えない。
+          release_dir=$(mktemp -d "$app_dir/releases/release.XXXXXXXX")
+          chmod 0755 "$release_dir"
+          tar -xzf "$archive" -C "$release_dir"
+          npm ci --omit=dev --prefix "$release_dir/backend"
+
+          point_current() {
+            ln -sfn "$1" "$app_dir/current.next"
+            mv -Tf "$app_dir/current.next" "$app_dir/current"
+          }
+
+          previous_release=$(readlink "$app_dir/current" || true)
+          point_current "$release_dir"
+
+          if systemctl --user restart receipt-settlement.service \
+            && curl --fail --silent --show-error --retry 8 --retry-connrefused \
+              --retry-delay 1 --max-time 5 http://127.0.0.1:3000/api/health \
+            && systemctl --user enable receipt-settlement.service; then
+            exit 0
+          fi
+
+          # 起動確認に失敗したら、直前のリリースへ戻す。
+          if [[ -n "$previous_release" ]]; then
+            point_current "$previous_release"
+            systemctl --user restart receipt-settlement.service
+          else
+            systemctl --user stop receipt-settlement.service
+            rm -f -- "$app_dir/current"
+          fi
+          exit 1
+          REMOTE

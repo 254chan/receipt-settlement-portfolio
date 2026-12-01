@@ -1,0 +1,23 @@
+# 環境変数・認証情報
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# データベース
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+
+# 依存関係
+node_modules/
+
+# ビルド成果物
+dist/
+
+# ログファイル
+*.log
